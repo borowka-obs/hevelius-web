@@ -50,6 +50,14 @@ export interface Project {
   moon_distance?: number | null;
   max_moon_phase?: number | null;
   max_sun_alt?: number | null;
+  /** Minimum seconds between visits; stored but not yet enforced by the night plan. */
+  min_interval?: number | null;
+  /** Scheduling priority; higher is more important. Defaults to 0. */
+  priority?: number;
+  /** Computed by the API (OS-6): images still to take across active subframes. */
+  subframes_remaining?: number;
+  /** Computed by the API (OS-6): true when no active subframe is pending. */
+  is_complete?: boolean;
   subframes?: ProjectSubframe[];
   user_ids?: number[];
 }
@@ -122,7 +130,8 @@ export interface ProjectsListParams {
     | 'last_updated'
     | 'total_integration_time'
     | 'start_date'
-    | 'end_date';
+    | 'end_date'
+    | 'priority';
   sort_order?: 'asc' | 'desc';
 }
 

@@ -51,6 +51,14 @@ export class TaskService {
     return this.http.post<TaskResponse>(`${Hevelius.apiUrl}/task-update`, task);
   }
 
+  /**
+   * POST /api/task-delete: permanently deletes a task (owner only; done tasks are refused).
+   * The API answers 200 with status false and a msg when it refuses.
+   */
+  deleteTask(taskId: number): Observable<TaskResponse> {
+    return this.http.post<TaskResponse>(`${Hevelius.apiUrl}/task-delete`, { task_id: taskId });
+  }
+
   getTask(taskId: number): Observable<TaskResponse> {
     return this.http.get<TaskResponse>(`${Hevelius.apiUrl}/task-get?task_id=${taskId}`);
   }
