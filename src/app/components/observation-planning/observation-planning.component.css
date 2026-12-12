@@ -1,0 +1,98 @@
+.planning {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.filter-field {
+  min-width: 180px;
+}
+
+.filter-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.section-header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+
+.count {
+  margin-left: 0.4rem;
+  font-size: 0.85rem;
+  opacity: 0.6;
+}
+
+.table-container {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+}
+
+.constraints {
+  font-size: 0.85rem;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 0.6rem;
+  font-size: 0.8rem;
+}
+
+.badge.done {
+  background: rgba(76, 175, 80, 0.2);
+}
+
+.badge.muted {
+  margin-left: 0.4rem;
+  background: rgba(127, 127, 127, 0.2);
+}
+
+.no-data {
+  padding: 1rem;
+  text-align: center;
+  opacity: 0.7;
+}
+
+@media (max-width: 640px) {
+  .planning {
+    padding: 0.5rem;
+  }
+
+  .filter-field {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .filter-actions {
+    margin-left: 0;
+  }
+}
