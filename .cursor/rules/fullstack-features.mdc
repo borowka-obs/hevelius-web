@@ -14,4 +14,4 @@ This app uses an Angular frontend and a Flask backend (separate repo). When addi
 4. **Document backend source**: In `src/app/models/*.ts`, add a short comment referencing the backend route (e.g. "See tasks() in flask/app.py in hevelius-backend").
 5. **API base**: All URLs use `Hevelius.apiUrl` from `src/hevelius.ts` (e.g. `Hevelius.apiUrl + '/your-path'`).
 
-See project root **AGENTS.md** for the full API overview and workflow.
+See project root **AGENTS.md** for the full API overview and workflow. Before multi-step API work, check `.agents/README.md` for a matching skill (e.g. `add-api-feature`, `sync-openapi`).

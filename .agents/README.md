@@ -15,11 +15,14 @@ Each skill gets its own directory, named after the skill in kebab-case, containi
 ```
 .agents/
   README.md            <- this file
-  add-api-feature/
+  add-api-feature/     <- real skill (see table below)
     SKILL.md
-  cut-release/
+  sync-openapi/
     SKILL.md
-    checklist.sh
+  # example layout for a skill with helpers (not shipped until needed):
+  # cut-release/
+  #   SKILL.md
+  #   checklist.sh
 ```
 
 A separate directory per skill (rather than one flat `<task>.md` file) leaves room for a skill to
@@ -48,11 +51,23 @@ Keep the body short:
 
 | Skill | Purpose |
 |-------|---------|
-| _none yet_ | |
+| [add-api-feature](add-api-feature/SKILL.md) | Add or change an API-backed feature (Flask + Angular), contract first |
+| [sync-openapi](sync-openapi/SKILL.md) | Sync `openapi.yaml` from the backend into this repo |
 
 Add a row here when you add a skill.
 
 ## Tool-specific mechanisms
 
-Tool-specific skill or rule mechanisms (e.g. Claude Code's `.claude/skills/`, Cursor's
-`.cursor/rules/`) should point into this directory rather than duplicating its content.
+Canonical bodies live only under `.agents/<skill>/SKILL.md`. Tool-specific skill indexes
+should use **thin stubs** that point here (do not duplicate the runbook):
+
+| Tool | Stub path | Stub body |
+|------|-----------|-----------|
+| Cursor | `.cursor/skills/<name>/SKILL.md` | Same front matter; body: follow `.agents/<name>/SKILL.md` |
+| Claude Code | `.claude/skills/<name>/SKILL.md` | Same pattern |
+
+When you add a skill under `.agents/`, add matching stubs under both of those trees (or
+symlink the stub directory to `../../.agents/<name>` if your platform supports it).
+
+Cursor **rules** (`.cursor/rules/*.mdc`) are separate from skills; they may cross-link
+`.agents/README.md` for discovery but should not copy skill steps.
