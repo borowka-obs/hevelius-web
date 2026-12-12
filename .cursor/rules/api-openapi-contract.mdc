@@ -31,9 +31,11 @@ The frontend does **not** commit `openapi.yaml`; it is gitignored. To get or upd
 1. **Same machine, both repos checked out**
    From the frontend repo root run:
    - `npm run sync-openapi`
-   Copies from `../hevelius-backend/openapi.yaml` into `api/openapi.yaml` (or set `HEVELIUS_BACKEND_PATH` to the backend repo path).
+   Copies from `../hevelius-backend/api/openapi.yaml` into `api/openapi.yaml` (or set `HEVELIUS_BACKEND_PATH` to the backend repo path).
 
 2. **Sync from a specific branch** (e.g. while a feature is in development):
-   - `npm run sync-openapi -- main`
+   - `npm run sync-openapi -- master`
    - `npm run sync-openapi -- feature/my-api`
-   Uses `git show <branch>:openapi.yaml` from the backend repo; no need to checkout that branch locally.
+   Uses `git show <branch>:api/openapi.yaml` from the backend repo; no need to checkout that branch locally.
+
+See also `.agents/sync-openapi/SKILL.md`.

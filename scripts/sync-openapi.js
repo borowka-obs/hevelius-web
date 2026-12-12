@@ -5,7 +5,7 @@
  *
  * Usage:
  *   npm run sync-openapi              # copy from backend (default path or HEVELIUS_BACKEND_PATH)
- *   npm run sync-openapi -- main      # copy from backend's "main" branch (git show)
+ *   npm run sync-openapi -- master    # copy from backend's "master" branch (git show)
  *   npm run sync-openapi -- feature/x # copy from backend's "feature/x" branch
  *
  * Env:
@@ -23,7 +23,7 @@ const backendPath = path.resolve(
 );
 const apiDir = path.join(projectRoot, 'api');
 const outFile = path.join(apiDir, 'openapi.yaml');
-const specPath = 'openapi.yaml';
+const specPath = 'api/openapi.yaml';
 
 const branch = process.argv[2]; // first arg after -- from npm run
 
@@ -48,7 +48,7 @@ if (branch) {
     process.exit(1);
   }
 } else {
-  const srcFile = path.join(backendPath, 'api', specPath);
+  const srcFile = path.join(backendPath, specPath);
   if (!fs.existsSync(srcFile)) {
     console.error(`File not found: ${srcFile}`);
     process.exit(1);

@@ -115,4 +115,12 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:5000/api/sensors?act
 ## Syncing the OpenAPI file
 
 Assuming there's a ../hevelius-backend dir (so both hevelius-backend and hevelius-web are siblings),
-you can copy the API definition with `ng run hevelius:sync-openapi`.
+copy the API definition with:
+
+```
+npm run sync-openapi
+npm run sync-openapi -- master          # from a backend branch
+npm run sync-openapi -- feature/my-api
+```
+
+(`ng run hevelius:sync-openapi` is equivalent.) See `.agents/sync-openapi/SKILL.md`.
