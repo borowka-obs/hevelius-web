@@ -102,3 +102,52 @@ export function taskDeleteBlockReason(task: Task, userId: number | null): string
   }
   return null;
 }
+
+/**
+ * Priority changes that make a drag-and-drop move stick, for a list shown
+ * highest priority first.
+ *
+ * `items` is the list as shown (non-increasing priority); the item at `from`
+ * is dropped at `to`. The moved item gets a priority just above the item now
+ * below it, and items above it are raised only as far as needed to stay above
+ * it. Everything else keeps its priority, so a move touches as few rows as
+ * possible. Returns only the items whose priority changes, in display order.
+ */
+export function priorityChangesForMove<T>(
+  items: readonly T[],
+  from: number,
+  to: number,
+  priorityOf: (item: T) => number | null | undefined
+): { item: T; priority: number }[] {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
+    return [];
+  }
+  const order = [...items];
+  const [moved] = order.splice(from, 1);
+  order.splice(to, 0, moved);
+  const old = order.map(i => priorityOf(i) ?? 0);
+  const n = order.length;
+  const next: number[] = new Array(n);
+  for (let i = n - 1; i >= 0; i--) {
+    const below = i < n - 1 ? next[i + 1] : undefined;
+    if (i === to) {
+      if (below === undefined) {
+        // Dropped at the bottom: just under the item above it.
+        next[i] = Math.min(old[i], old[i - 1] - 1);
+      } else {
+        const above = i > 0 ? old[i - 1] : Infinity;
+        // Keep its priority if it already sits strictly between its new neighbours.
+        next[i] = old[i] > below && old[i] < above ? old[i] : below + 1;
+      }
+    } else if (i === to - 1) {
+      next[i] = Math.max(old[i], next[i + 1] + 1);
+    } else {
+      next[i] = below === undefined ? old[i] : Math.max(old[i], below);
+    }
+  }
+  return order
+    .map((item, i) => ({ item, priority: next[i], changed: next[i] !== old[i] }))
+    .filter(c => c.changed)
+    .map(({ item, priority }) => ({ item, priority }));
+}
+

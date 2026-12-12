@@ -61,6 +61,11 @@ export class TasksService implements DataSource<Task> {
         return this.totalPages.asObservable();
     }
 
+    /** Replace the rows on screen without a request, e.g. to show a drag-and-drop reorder at once. */
+    showRows(rows: Task[]): void {
+        this.tasks.next(rows);
+    }
+
     connect(): Observable<Task[]> {
         return this.tasks.asObservable();
     }

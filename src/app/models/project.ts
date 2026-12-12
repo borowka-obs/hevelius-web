@@ -83,6 +83,7 @@ export interface ProjectCreate {
 
 export interface ProjectUpdate {
   name?: string;
+  priority?: number;
   description?: string;
   regexps?: string;
   scope_id?: number;

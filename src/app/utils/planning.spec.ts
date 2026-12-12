@@ -3,6 +3,7 @@ import { Task } from '../models/task';
 import {
   constraintSummary,
   filterPlanningProjects,
+  priorityChangesForMove,
   projectProgressLabel,
   sortProjectsByPriority,
   taskDeleteBlockReason
@@ -62,5 +63,70 @@ describe('planning utils', () => {
     expect(taskDeleteBlockReason(task({}), null)).toBe('Login required');
     expect(taskDeleteBlockReason(task({ user_id: 8 }), 7)).toContain('own tasks');
     expect(taskDeleteBlockReason(task({ state: 6 }), 7)).toContain('Done');
+  });
+
+  describe('priorityChangesForMove', () => {
+    interface Row { id: string; priority: number }
+    const rows = (...ps: [string, number][]): Row[] => ps.map(([id, priority]) => ({ id, priority }));
+    const move = (list: Row[], from: number, to: number) =>
+      priorityChangesForMove(list, from, to, r => r.priority).map(c => [c.item.id, c.priority]);
+
+    /** Apply changes and check the list now reads in the dropped order, strictly around the moved item. */
+    function applied(list: Row[], from: number, to: number): Row[] {
+      const changes = new Map(priorityChangesForMove(list, from, to, r => r.priority).map(c => [c.item.id, c.priority]));
+      const order = [...list];
+      const [m] = order.splice(from, 1);
+      order.splice(to, 0, m);
+      return order.map(r => ({ ...r, priority: changes.get(r.id) ?? r.priority }));
+    }
+
+    it('returns nothing when the row is dropped where it was', () => {
+      expect(move(rows(['a', 3], ['b', 2]), 1, 1)).toEqual([]);
+    });
+
+    it('moves an item up with a single change when there is room', () => {
+      // a5 b3 c1 -> drag c between a and b: c gets 4, nothing else moves.
+      expect(move(rows(['a', 5], ['b', 3], ['c', 1]), 2, 1)).toEqual([['c', 4]]);
+    });
+
+    it('raises items above only as far as needed', () => {
+      // a3 b2 c1 -> drag c to the top: c = a + 1 = 4.
+      expect(move(rows(['a', 3], ['b', 2], ['c', 1]), 2, 0)).toEqual([['c', 4]]);
+      // a3 b2 c1 -> drag c between a and b: c = 3 ties a, so a is raised to 4.
+      expect(move(rows(['a', 3], ['b', 2], ['c', 1]), 2, 1)).toEqual([['a', 4], ['c', 3]]);
+    });
+
+    it('moves an item down below its new upper neighbour', () => {
+      // a3 b2 c1 -> drag a to the bottom: a = 0.
+      expect(move(rows(['a', 3], ['b', 2], ['c', 1]), 0, 2)).toEqual([['a', 0]]);
+      // a3 b2 c1 -> drag a between b and c: a = 2 would tie b, so b goes to 3.
+      expect(move(rows(['a', 3], ['b', 2], ['c', 1]), 0, 1)).toEqual([['b', 3], ['a', 2]]);
+    });
+
+    it('breaks ties around the moved item', () => {
+      // all 0: drag the last to the middle.
+      expect(move(rows(['a', 0], ['b', 0], ['c', 0]), 2, 1)).toEqual([['a', 2], ['c', 1]]);
+    });
+
+    it('always leaves the list in the dropped order', () => {
+      const list = rows(['a', 4], ['b', 4], ['c', 2], ['d', 2], ['e', 0], ['f', -1]);
+      for (let from = 0; from < list.length; from++) {
+        for (let to = 0; to < list.length; to++) {
+          if (from === to) {
+            continue;
+          }
+          const out = applied(list, from, to);
+          for (let i = 1; i < out.length; i++) {
+            expect(out[i - 1].priority).toBeGreaterThanOrEqual(out[i].priority);
+          }
+          if (to > 0) {
+            expect(out[to - 1].priority).toBeGreaterThan(out[to].priority);
+          }
+          if (to < out.length - 1) {
+            expect(out[to].priority).toBeGreaterThan(out[to + 1].priority);
+          }
+        }
+      }
+    });
   });
 });

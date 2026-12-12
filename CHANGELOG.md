@@ -12,6 +12,10 @@ unreleased
   completion, "mine only" and active projects. Tasks can be added, edited
   and deleted from here; delete is a permanent delete via the new
   `POST /api/task-delete` and asks for confirmation first.
+  Priority can be changed by dragging rows (projects, and your own tasks
+  while sorted by priority), or in bulk: select tasks and click +1, −1 or
+  set them all to one value. The edit/delete column stays pinned on the
+  right on narrow screens.
 - Project publications now recognize Instagram links (`instagram.com`,
   `instagr.am`) and show an Instagram icon.
 - **Sky Heatmap** page (`/sky-heatmap`) showing a whole-sky density grid of

@@ -20,8 +20,8 @@ describe('ObservationPlanningComponent', () => {
   let fixture: ComponentFixture<ObservationPlanningComponent>;
   let component: ObservationPlanningComponent;
   let http: HttpTestingController;
-  let projectsService: { getProjects: ReturnType<typeof vi.fn> };
-  let taskService: { deleteTask: ReturnType<typeof vi.fn> };
+  let projectsService: { getProjects: ReturnType<typeof vi.fn>; updateProject: ReturnType<typeof vi.fn> };
+  let taskService: { deleteTask: ReturnType<typeof vi.fn>; setTaskPriority: ReturnType<typeof vi.fn> };
   let dialog: { open: ReturnType<typeof vi.fn> };
   let snackBar: { open: ReturnType<typeof vi.fn> };
   let defaultScope: number | null;
@@ -66,9 +66,13 @@ describe('ObservationPlanningComponent', () => {
     localStorage.setItem('currentUser', JSON.stringify({ user_id: 7, username: 'me' }));
     defaultScope = 3;
     projectsService = {
-      getProjects: vi.fn().mockReturnValue(of({ projects, total: 3, page: 1, per_page: 500, pages: 1 }))
+      getProjects: vi.fn().mockReturnValue(of({ projects, total: 3, page: 1, per_page: 500, pages: 1 })),
+      updateProject: vi.fn().mockImplementation((id: number, body: Partial<Project>) => of({ project_id: id, ...body }))
     };
-    taskService = { deleteTask: vi.fn().mockReturnValue(of({ status: true })) };
+    taskService = {
+      deleteTask: vi.fn().mockReturnValue(of({ status: true })),
+      setTaskPriority: vi.fn().mockReturnValue(of({ status: true }))
+    };
     dialog = { open: vi.fn().mockReturnValue({ afterClosed: () => of(true) }) };
     snackBar = { open: vi.fn() };
   });
@@ -141,5 +145,88 @@ describe('ObservationPlanningComponent', () => {
     flushTasks();
     component.deleteTask(myTask);
     expect(snackBar.open).toHaveBeenCalledWith('nope', 'Close', expect.anything());
+  });
+
+  describe('priority', () => {
+    const mine = (id: number, priority: number): Task => ({ ...myTask, task_id: id, priority });
+    const drop = (previousIndex: number, currentIndex: number) =>
+      ({ previousIndex, currentIndex } as Parameters<ObservationPlanningComponent['onTaskDrop']>[0]);
+
+    it('saves new project priorities after a drag and drop', async () => {
+      await setup();
+      flushTasks();
+      // Shown: High prio (5), Low prio (0). Drag Low prio to the top.
+      component.onProjectDrop(drop(1, 0) as never);
+      expect(projectsService.updateProject).toHaveBeenCalledTimes(1);
+      expect(projectsService.updateProject).toHaveBeenCalledWith(1, { priority: 6 });
+      expect(projectsService.getProjects).toHaveBeenCalledTimes(2);
+    });
+
+    it('saves new task priorities after a drag and drop', async () => {
+      await setup();
+      flushTasks([mine(1, 3), mine(2, 2), mine(3, 1)]);
+      component.onTaskDrop(drop(2, 0));
+      expect(taskService.setTaskPriority).toHaveBeenCalledWith(3, 4);
+      expect(taskService.setTaskPriority).toHaveBeenCalledTimes(1);
+      flushTasks();
+    });
+
+    it('refuses a task move that would change someone else\'s task', async () => {
+      await setup();
+      // Dropping task 3 between 1 and 2 (all priority 0) would have to raise task 1, which isn't ours.
+      flushTasks([{ ...mine(1, 0), user_id: 8 }, mine(2, 0), mine(3, 0)]);
+      component.onTaskDrop(drop(2, 1));
+      expect(taskService.setTaskPriority).not.toHaveBeenCalled();
+      expect(snackBar.open).toHaveBeenCalled();
+    });
+
+    it('does not drag tasks unless sorted by priority, highest first', async () => {
+      await setup();
+      flushTasks([mine(1, 3), mine(2, 2)]);
+      component.onTaskSort({ active: 'object', direction: 'asc' });
+      flushTasks([mine(1, 3), mine(2, 2)]);
+      component.onTaskDrop(drop(1, 0));
+      expect(taskService.setTaskPriority).not.toHaveBeenCalled();
+    });
+
+    it('raises, lowers and sets priority for the selected tasks', async () => {
+      await setup();
+      flushTasks([mine(1, 3), mine(2, 0)]);
+      component.togglePage();
+      expect(component.selectedCount()).toBe(2);
+
+      component.bulkPriority('inc');
+      expect(taskService.setTaskPriority).toHaveBeenCalledWith(1, 4);
+      expect(taskService.setTaskPriority).toHaveBeenCalledWith(2, 1);
+      flushTasks([mine(1, 4), mine(2, 1)]);
+
+      taskService.setTaskPriority.mockClear();
+      component.bulkPriority('inc');
+      expect(taskService.setTaskPriority).toHaveBeenCalledWith(1, 5);
+      flushTasks([mine(1, 5), mine(2, 2)]);
+
+      taskService.setTaskPriority.mockClear();
+      component.bulkValue.set(7);
+      component.bulkPriority('set');
+      expect(taskService.setTaskPriority.mock.calls).toEqual([[1, 7], [2, 7]]);
+      flushTasks();
+    });
+
+    it('only lets you select your own tasks', async () => {
+      await setup();
+      flushTasks([mine(1, 0), { ...mine(2, 0), user_id: 8 }]);
+      component.togglePage();
+      expect([...component.selected().keys()]).toEqual([1]);
+    });
+
+    it('reports failed updates', async () => {
+      taskService.setTaskPriority.mockReturnValue(of({ status: false, msg: 'Unauthorized' }));
+      await setup();
+      flushTasks([mine(1, 0)]);
+      component.togglePage();
+      component.bulkPriority('dec');
+      expect(snackBar.open).toHaveBeenCalledWith('1 of 1 updates failed: Unauthorized', 'Close', expect.anything());
+      flushTasks();
+    });
   });
 });
