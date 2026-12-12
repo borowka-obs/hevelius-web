@@ -115,9 +115,12 @@ describe('ObservationPlanningComponent', () => {
   it('deletes a task after confirmation and reloads the list', async () => {
     await setup();
     flushTasks();
+    component.toggleSelected(myTask);
+    expect(component.selected().has(11)).toBe(true);
     component.deleteTask(myTask);
     expect(dialog.open).toHaveBeenCalled();
     expect(taskService.deleteTask).toHaveBeenCalledWith(11);
+    expect(component.selected().has(11)).toBe(false);
     flushTasks([]);
   });
 
@@ -147,6 +150,44 @@ describe('ObservationPlanningComponent', () => {
     expect(snackBar.open).toHaveBeenCalledWith('nope', 'Close', expect.anything());
   });
 
+  it('applies the object name filter to projects only on reload', async () => {
+    await setup();
+    flushTasks();
+    component.filterForm.patchValue({ object: 'High' });
+    expect(component.projects().map(p => p.project_id)).toEqual([2, 1]);
+    component.reload();
+    flushTasks();
+    expect(component.projects().map(p => p.project_id)).toEqual([2]);
+  });
+
+  it('clears selection and resets the task page when filters reload', async () => {
+    await setup();
+    flushTasks([myTask]);
+    component.toggleSelected(myTask);
+    component.taskPageIndex.set(2);
+    component.reload();
+    flushTasks();
+    expect(component.selectedCount()).toBe(0);
+    expect(component.taskPageIndex()).toBe(0);
+  });
+
+  it('warns when the projects response is truncated', async () => {
+    projectsService.getProjects.mockReturnValue(of({
+      projects: [projects[0]],
+      total: 99,
+      page: 1,
+      per_page: 500,
+      pages: 2
+    }));
+    await setup();
+    flushTasks();
+    expect(snackBar.open).toHaveBeenCalledWith(
+      expect.stringContaining('of 99 projects'),
+      'Close',
+      expect.anything()
+    );
+  });
+
   describe('priority', () => {
     const mine = (id: number, priority: number): Task => ({ ...myTask, task_id: id, priority });
     const drop = (previousIndex: number, currentIndex: number) =>
@@ -160,6 +201,15 @@ describe('ObservationPlanningComponent', () => {
       expect(projectsService.updateProject).toHaveBeenCalledTimes(1);
       expect(projectsService.updateProject).toHaveBeenCalledWith(1, { priority: 6 });
       expect(projectsService.getProjects).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a project move that would change a project you do not belong to', async () => {
+      await setup();
+      flushTasks();
+      // Shown: High prio (user 8), Low prio (user 7). Moving High changes a non-member project.
+      component.onProjectDrop(drop(0, 1) as never);
+      expect(projectsService.updateProject).not.toHaveBeenCalled();
+      expect(snackBar.open).toHaveBeenCalled();
     });
 
     it('saves new task priorities after a drag and drop', async () => {

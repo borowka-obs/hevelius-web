@@ -36,6 +36,7 @@ export class TasksService implements DataSource<Task> {
 	private totalTasks = new BehaviorSubject<number>(0);
 	private currentPage = new BehaviorSubject<number>(1);
 	private totalPages = new BehaviorSubject<number>(1);
+	private loading = new BehaviorSubject<boolean>(false);
 
     /** Drop null/undefined/'' so they are not sent as query params. */
     private stripEmptyQueryFields(p: TaskParams): TaskParams {
@@ -59,6 +60,11 @@ export class TasksService implements DataSource<Task> {
 
     getTotalPages(): Observable<number> {
         return this.totalPages.asObservable();
+    }
+
+    /** True while a GET /api/tasks request is in flight (not during optimistic showRows). */
+    getLoading(): Observable<boolean> {
+        return this.loading.asObservable();
     }
 
     /** Replace the rows on screen without a request, e.g. to show a drag-and-drop reorder at once. */
@@ -144,6 +150,7 @@ export class TasksService implements DataSource<Task> {
 
         const user = this.login.getUser();
         if (!user) {
+            this.loading.next(false);
             return;
         }
 
@@ -155,6 +162,7 @@ export class TasksService implements DataSource<Task> {
             }
         });
 
+        this.loading.next(true);
         this.http.get<TaskResponse>(Hevelius.apiUrl + '/tasks', { params: httpParams })
             .subscribe({
                 next: (response) => {
@@ -162,9 +170,11 @@ export class TasksService implements DataSource<Task> {
                     this.totalTasks.next(response.total);
                     this.currentPage.next(response.page);
                     this.totalPages.next(response.pages);
+                    this.loading.next(false);
                 },
                 error: (error) => {
                     console.log('Error when requesting api/tasks data:', error);
+                    this.loading.next(false);
                 }
             });
     }

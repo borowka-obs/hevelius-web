@@ -104,6 +104,20 @@ export function taskDeleteBlockReason(task: Task, userId: number | null): string
 }
 
 /**
+ * Why the current user can't change this project's priority, or null when they can.
+ * Project updates are limited to members (`user_ids`).
+ */
+export function projectPriorityBlockReason(project: Project, userId: number | null): string | null {
+  if (userId == null) {
+    return 'Login required';
+  }
+  if (!(project.user_ids ?? []).includes(userId)) {
+    return 'You can only change priority on projects you belong to';
+  }
+  return null;
+}
+
+/**
  * Priority changes that make a drag-and-drop move stick, for a list shown
  * highest priority first.
  *
