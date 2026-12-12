@@ -13,7 +13,8 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { Subscription, forkJoin, of } from 'rxjs';
+import { CdkDragDrop, DragDropModule } from '@angular/cdk/drag-drop';
+import { Observable, Subscription, forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import { toSignal } from '@angular/core/rxjs-interop';
 
@@ -35,6 +36,7 @@ import {
   ProjectCompletionFilter,
   constraintSummary,
   filterPlanningProjects,
+  priorityChangesForMove,
   projectProgressLabel,
   sortProjectsByPriority,
   taskDeleteBlockReason
@@ -48,6 +50,9 @@ import {
  * - Tasks: the existing paginated, server-sorted GET /api/tasks.
  *
  * Deleting a task is a hard delete (POST /api/task-delete).
+ *
+ * Priority (higher first) can be changed by dragging rows in either section,
+ * or in bulk for selected tasks.
  */
 @Component({
   selector: 'app-observation-planning',
@@ -67,7 +72,8 @@ import {
     MatCheckboxModule,
     MatButtonModule,
     MatIconModule,
-    MatTooltipModule
+    MatTooltipModule,
+    DragDropModule
   ]
 })
 export class ObservationPlanningComponent implements OnInit, OnDestroy {
@@ -105,13 +111,29 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
 
   readonly projects = computed(() => {
     const f = this.filterValue();
-    return sortProjectsByPriority(filterPlanningProjects(this.allProjects(), {
+    const overrides = this.projectOverrides();
+    const all = overrides.size
+      ? this.allProjects().map(p => overrides.has(p.project_id) ? { ...p, priority: overrides.get(p.project_id) } : p)
+      : this.allProjects();
+    return sortProjectsByPriority(filterPlanningProjects(all, {
       completion: f.projectCompletion ?? 'all',
       activeOnly: !!f.activeProjectsOnly,
       userId: f.mineOnly ? this.currentUserId() : null,
       name: f.object ?? ''
     }));
   });
+
+  /** Projects as shown; replaced optimistically while a drag-and-drop reorder is saved. */
+  private readonly projectOverrides = signal<Map<number, number>>(new Map());
+
+  /** Tasks on the current page, mirrored from the data source for drag-and-drop. */
+  private taskRows: Task[] = [];
+  /** Selected tasks for bulk priority edits, by id (kept across pages). */
+  readonly selected = signal<Map<number, Task>>(new Map());
+  readonly selectedCount = computed(() => this.selected().size);
+  /** Value for "Set priority to". */
+  readonly bulkValue = signal<number | null>(null);
+  readonly saving = signal(false);
 
   readonly totalTasks = signal(0);
   readonly projectsLoading = signal(true);
@@ -123,11 +145,11 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
 
   readonly projectColumns = computed(() => this.isMobile()
     ? ['name', 'progress']
-    : ['priority', 'name', 'scope', 'ra', 'decl', 'progress', 'constraints', 'dates']);
+    : ['drag', 'priority', 'name', 'scope', 'ra', 'decl', 'progress', 'constraints', 'dates']);
 
   readonly taskColumns = computed(() => this.isMobile()
-    ? ['object', 'state', 'actions']
-    : ['priority', 'object', 'owner', 'scope', 'state', 'ra', 'decl', 'exposure', 'constraints', 'actions']);
+    ? ['select', 'object', 'state', 'actions']
+    : ['select', 'drag', 'priority', 'object', 'owner', 'scope', 'state', 'ra', 'decl', 'exposure', 'constraints', 'actions']);
 
   private subs: Subscription[] = [];
 
@@ -149,7 +171,10 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     }));
 
     this.subs.push(
-      this.tasks.getTotalTasks().subscribe(total => this.totalTasks.set(total))
+      this.tasks.getTotalTasks().subscribe(total => this.totalTasks.set(total)),
+      this.tasks.connect().subscribe(rows => {
+        this.taskRows = rows;
+      })
     );
 
     // Start on the user's default telescope (GET /api/users/me/preferences), if they set one.
@@ -208,6 +233,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
       ...(scopeId != null ? { scope_id: scopeId } : {})
     }).subscribe({
       next: res => {
+        this.projectOverrides.set(new Map());
         this.allProjects.set(res.projects ?? []);
         this.projectsLoading.set(false);
       },
@@ -376,6 +402,163 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
         error: () => this.snackBar.open('Could not delete task', 'Close', { duration: 5000 })
       });
     });
+  }
+
+  // --- priority: drag and drop ----------------------------------------------
+
+  /** Task rows can be dragged only while the list is ordered by priority, highest first. */
+  tasksDraggable(): boolean {
+    return this.sort.sort_by === 'priority' && this.sort.sort_order === 'desc';
+  }
+
+  dragHint(kind: 'task' | 'project'): string {
+    if (kind === 'task' && !this.tasksDraggable()) {
+      return 'Sort by priority (highest first) to reorder by dragging';
+    }
+    return 'Drag to change priority';
+  }
+
+  onProjectDrop(event: CdkDragDrop<Project[]>): void {
+    const shown = this.projects();
+    const changes = priorityChangesForMove(shown, event.previousIndex, event.currentIndex, p => p.priority);
+    if (!changes.length) {
+      return;
+    }
+    const overrides = new Map(this.projectOverrides());
+    changes.forEach(c => overrides.set(c.item.project_id, c.priority));
+    this.projectOverrides.set(overrides);
+    this.save(
+      changes.map(c => this.projectsService.updateProject(c.item.project_id, { priority: c.priority })),
+      `Project priorities updated (${changes.length} changed)`,
+      () => this.loadProjects()
+    );
+  }
+
+  onTaskDrop(event: CdkDragDrop<Task[]>): void {
+    if (!this.tasksDraggable()) {
+      return;
+    }
+    const rows = this.taskRows;
+    const changes = priorityChangesForMove(rows, event.previousIndex, event.currentIndex, t => t.priority);
+    if (!changes.length) {
+      return;
+    }
+    const uid = this.currentUserId();
+    const foreign = changes.filter(c => c.item.user_id !== uid);
+    if (foreign.length) {
+      this.snackBar.open(
+        `That move would change the priority of ${foreign.length} task(s) you don't own. `
+        + 'Use "Mine only" to reorder just your tasks.', 'Close', { duration: 6000 });
+      return;
+    }
+    // Show the new order at once; the reload after saving confirms it.
+    const byId = new Map(changes.map(c => [c.item.task_id, c.priority]));
+    const order = [...rows];
+    const [moved] = order.splice(event.previousIndex, 1);
+    order.splice(event.currentIndex, 0, moved);
+    this.tasks.showRows(order.map(t => byId.has(t.task_id) ? { ...t, priority: byId.get(t.task_id) } : t));
+    this.save(
+      changes.map(c => this.taskService.setTaskPriority(c.item.task_id, c.priority)),
+      `Task priorities updated (${changes.length} changed)`,
+      () => this.tasks.loadTasks()
+    );
+  }
+
+  // --- priority: bulk edit of selected tasks ---------------------------------
+
+  /** Only your own tasks can be selected: task-update is owner-only. */
+  canSelect(t: Task): boolean {
+    return t.user_id === this.currentUserId();
+  }
+
+  isSelected(t: Task): boolean {
+    return this.selected().has(t.task_id);
+  }
+
+  toggleSelected(t: Task): void {
+    const next = new Map(this.selected());
+    if (next.has(t.task_id)) {
+      next.delete(t.task_id);
+    } else if (this.canSelect(t)) {
+      next.set(t.task_id, t);
+    }
+    this.selected.set(next);
+  }
+
+  private selectableRows(): Task[] {
+    return this.taskRows.filter(t => this.canSelect(t));
+  }
+
+  allPageSelected(): boolean {
+    const rows = this.selectableRows();
+    return rows.length > 0 && rows.every(t => this.selected().has(t.task_id));
+  }
+
+  somePageSelected(): boolean {
+    return this.selectableRows().some(t => this.selected().has(t.task_id)) && !this.allPageSelected();
+  }
+
+  togglePage(): void {
+    const next = new Map(this.selected());
+    const rows = this.selectableRows();
+    if (this.allPageSelected()) {
+      rows.forEach(t => next.delete(t.task_id));
+    } else {
+      rows.forEach(t => next.set(t.task_id, t));
+    }
+    this.selected.set(next);
+  }
+
+  clearSelection(): void {
+    this.selected.set(new Map());
+  }
+
+  /** +1 / -1 on every selected task, or set them all to one value. */
+  bulkPriority(mode: 'inc' | 'dec' | 'set'): void {
+    const tasks = [...this.selected().values()];
+    if (!tasks.length) {
+      return;
+    }
+    const value = this.bulkValue();
+    if (mode === 'set' && (value === null || !Number.isFinite(value))) {
+      this.snackBar.open('Enter a priority to set', 'Close', { duration: 3000 });
+      return;
+    }
+    const target = (t: Task): number => {
+      const p = t.priority ?? 0;
+      return mode === 'inc' ? p + 1 : mode === 'dec' ? p - 1 : Math.round(value as number);
+    };
+    const updates = tasks.map(t => ({ t, p: target(t) })).filter(u => u.p !== (u.t.priority ?? 0));
+    // Keep the selection's copies current so repeated +1 clicks keep adding up.
+    this.selected.set(new Map(tasks.map(t => {
+      const u = updates.find(x => x.t.task_id === t.task_id);
+      return [t.task_id, u ? { ...t, priority: u.p } : t];
+    })));
+    if (!updates.length) {
+      return;
+    }
+    this.save(
+      updates.map(u => this.taskService.setTaskPriority(u.t.task_id, u.p)),
+      `Priority updated for ${updates.length} task(s)`,
+      () => this.tasks.loadTasks()
+    );
+  }
+
+  /** Run updates together, report the outcome, then reload either way. */
+  private save(calls: Observable<{ status?: boolean; msg?: string } | unknown>[], okMsg: string, reload: () => void): void {
+    this.saving.set(true);
+    forkJoin(calls.map(c => c.pipe(catchError(err => of({ status: false, msg: err?.message as string | undefined })))))
+      .subscribe(results => {
+        this.saving.set(false);
+        const failed = results.filter(r => (r as { status?: boolean } | null)?.status === false);
+        if (failed.length) {
+          const msg = (failed[0] as { msg?: string }).msg;
+          this.snackBar.open(`${failed.length} of ${results.length} updates failed${msg ? ': ' + msg : ''}`, 'Close', { duration: 6000 });
+        } else {
+          this.snackBar.open(okMsg, 'Close', { duration: 2500 });
+        }
+        reload();
+      });
   }
 
   addProject(): void {

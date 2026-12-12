@@ -59,6 +59,11 @@ export class TaskService {
     return this.http.post<TaskResponse>(`${Hevelius.apiUrl}/task-delete`, { task_id: taskId });
   }
 
+  /** POST /api/task-update with only the priority (owner only). */
+  setTaskPriority(taskId: number, priority: number): Observable<TaskResponse> {
+    return this.http.post<TaskResponse>(`${Hevelius.apiUrl}/task-update`, { task_id: taskId, priority });
+  }
+
   getTask(taskId: number): Observable<TaskResponse> {
     return this.http.get<TaskResponse>(`${Hevelius.apiUrl}/task-get?task_id=${taskId}`);
   }
