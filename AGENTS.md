@@ -40,7 +40,13 @@ This project has an **Angular 20** frontend (this repo) and a **Flask** backend 
 - To get or update the spec: run `npm run sync-openapi` (copies from `../hevelius-backend` by default; set `HEVELIUS_BACKEND_PATH` if needed). To sync from a backend branch: `npm run sync-openapi -- <branch>`.
 - See `.cursor/rules/api-openapi-contract.mdc` for how to use the spec when implementing API calls.
 
-### 6. Quick reference: existing API surface
+### 6. Skills (runbooks for recurring tasks)
+
+- Reusable, tool-agnostic runbooks live in `.agents/`, one directory per skill with a `SKILL.md`.
+- Before starting a multi-step task, check `.agents/README.md` for an existing skill and follow it.
+- When a non-trivial task is done a second time, capture it as a new skill; see `.agents/README.md` for the format.
+
+### 7. Quick reference: existing API surface
 
 - Auth: `POST /login`, `GET /version` (and token usage via interceptor).
 - Tasks: `GET/POST /tasks`, `POST /task-add`, `POST /task-update`, `GET /task-get`.
