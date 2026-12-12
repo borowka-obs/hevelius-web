@@ -1,0 +1,232 @@
+<div class="planning">
+  <form [formGroup]="filterForm" class="filters" (ngSubmit)="reload()">
+    <mat-form-field class="filter-field" subscriptSizing="dynamic">
+      <mat-label>Telescope</mat-label>
+      <mat-select formControlName="scope_id" (selectionChange)="reload()">
+        <mat-option [value]="null">All</mat-option>
+        @for (s of scopes(); track s.scope_id) {
+          <mat-option [value]="s.scope_id">{{ s.name }}</mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+
+    <mat-form-field class="filter-field" subscriptSizing="dynamic">
+      <mat-label>Object / project name</mat-label>
+      <input matInput formControlName="object" (keydown.enter)="onFieldEnter($event)">
+    </mat-form-field>
+
+    <mat-form-field class="filter-field" subscriptSizing="dynamic">
+      <mat-label>Task state</mat-label>
+      <mat-select formControlName="taskState" (selectionChange)="reload()">
+        <mat-option [value]="null">Any</mat-option>
+        @for (opt of stateOptions; track opt.value) {
+          <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+
+    <mat-form-field class="filter-field" subscriptSizing="dynamic">
+      <mat-label>Project completion</mat-label>
+      <mat-select formControlName="projectCompletion">
+        <mat-option value="incomplete">Still to shoot</mat-option>
+        <mat-option value="complete">Complete</mat-option>
+        <mat-option value="all">Any</mat-option>
+      </mat-select>
+    </mat-form-field>
+
+    <mat-checkbox formControlName="mineOnly" (change)="reload()">Mine only</mat-checkbox>
+    <mat-checkbox formControlName="activeProjectsOnly">Active projects only</mat-checkbox>
+
+    <div class="filter-actions">
+      <button mat-button type="button" (click)="clearFilters()">Clear</button>
+      <button mat-raised-button color="primary" type="submit">Apply</button>
+    </div>
+  </form>
+
+  <section class="section" aria-labelledby="planning-projects-title">
+    <header class="section-header">
+      <h2 id="planning-projects-title">Projects <span class="count">{{ projects().length }}</span></h2>
+      <button mat-stroked-button type="button" (click)="addProject()">
+        <mat-icon>add</mat-icon> New project
+      </button>
+    </header>
+
+    <div class="table-container">
+      <table mat-table [dataSource]="projects()" class="mat-elevation-z2 projects-table"
+        cdkDropList [cdkDropListData]="projects()" (cdkDropListDropped)="onProjectDrop($event)">
+        <ng-container matColumnDef="drag">
+          <th mat-header-cell *matHeaderCellDef class="drag-cell"></th>
+          <td mat-cell *matCellDef="let p" class="drag-cell">
+            <mat-icon cdkDragHandle class="drag-handle" [matTooltip]="dragHint('project')">drag_indicator</mat-icon>
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="priority">
+          <th mat-header-cell *matHeaderCellDef matTooltip="Higher is scheduled first">Prio</th>
+          <td mat-cell *matCellDef="let p">{{ p.priority ?? 0 }}</td>
+        </ng-container>
+        <ng-container matColumnDef="name">
+          <th mat-header-cell *matHeaderCellDef>Project</th>
+          <td mat-cell *matCellDef="let p">
+            <a [routerLink]="['/projects', p.project_id]">{{ p.name }}</a>
+            @if (!p.active) { <span class="badge muted">inactive</span> }
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="scope">
+          <th mat-header-cell *matHeaderCellDef>Telescope</th>
+          <td mat-cell *matCellDef="let p">{{ scopeName(p.scope_id) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="ra">
+          <th mat-header-cell *matHeaderCellDef>RA</th>
+          <td mat-cell *matCellDef="let p" class="coord">{{ formatRA(p.ra) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="decl">
+          <th mat-header-cell *matHeaderCellDef>Dec</th>
+          <td mat-cell *matCellDef="let p" class="coord">{{ formatDec(p.decl) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="progress">
+          <th mat-header-cell *matHeaderCellDef matTooltip="Images still to take across active subframes">Progress</th>
+          <td mat-cell *matCellDef="let p">
+            <span [class.badge]="p.is_complete" [class.done]="p.is_complete">{{ progress(p) }}</span>
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="constraints">
+          <th mat-header-cell *matHeaderCellDef>Constraints</th>
+          <td mat-cell *matCellDef="let p" class="constraints">{{ constraints(p) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="dates">
+          <th mat-header-cell *matHeaderCellDef>Dates</th>
+          <td mat-cell *matCellDef="let p">{{ dateRange(p) }}</td>
+        </ng-container>
+
+        <tr mat-header-row *matHeaderRowDef="projectColumns()"></tr>
+        <tr mat-row *matRowDef="let row; columns: projectColumns()" cdkDrag [cdkDragData]="row"
+          [cdkDragDisabled]="saving()"></tr>
+        <tr class="mat-row" *matNoDataRow>
+          <td class="mat-cell no-data" [attr.colspan]="projectColumns().length">
+            {{ projectsLoading() ? 'Loading…' : 'No projects match these filters.' }}
+          </td>
+        </tr>
+      </table>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="planning-tasks-title">
+    <header class="section-header">
+      <h2 id="planning-tasks-title">Tasks <span class="count">{{ totalTasks() }}</span></h2>
+      @if (selectedCount() > 0) {
+        <div class="bulk-bar" role="toolbar" aria-label="Bulk priority edit">
+          <span class="bulk-count">{{ selectedCount() }} selected</span>
+          <button mat-stroked-button type="button" (click)="bulkPriority('inc')" [disabled]="saving()"
+            matTooltip="Raise priority of selected tasks by 1">
+            <mat-icon>arrow_upward</mat-icon> +1
+          </button>
+          <button mat-stroked-button type="button" (click)="bulkPriority('dec')" [disabled]="saving()"
+            matTooltip="Lower priority of selected tasks by 1">
+            <mat-icon>arrow_downward</mat-icon> −1
+          </button>
+          <mat-form-field class="bulk-value" subscriptSizing="dynamic">
+            <mat-label>Set to</mat-label>
+            <input matInput type="number" step="1" [value]="bulkValue() ?? ''"
+              (input)="bulkValue.set($any($event.target).value === '' ? null : +$any($event.target).value)"
+              (keydown.enter)="$event.preventDefault(); bulkPriority('set')">
+          </mat-form-field>
+          <button mat-stroked-button type="button" (click)="bulkPriority('set')" [disabled]="saving()">Set</button>
+          <button mat-button type="button" (click)="clearSelection()">Clear selection</button>
+        </div>
+      }
+      <button mat-stroked-button type="button" (click)="addTask()">
+        <mat-icon>add</mat-icon> New task
+      </button>
+    </header>
+
+    <div class="table-container">
+      <table mat-table [dataSource]="tasks" matSort
+        [matSortActive]="sort.sort_by" [matSortDirection]="sort.sort_order"
+        (matSortChange)="onTaskSort($event)" class="mat-elevation-z2 tasks-table"
+        cdkDropList (cdkDropListDropped)="onTaskDrop($event)">
+        <ng-container matColumnDef="select">
+          <th mat-header-cell *matHeaderCellDef class="select-cell">
+            <mat-checkbox (change)="togglePage()" [checked]="allPageSelected()" [indeterminate]="somePageSelected()"
+              aria-label="Select your tasks on this page" matTooltip="Select your tasks on this page"></mat-checkbox>
+          </th>
+          <td mat-cell *matCellDef="let t" class="select-cell">
+            <mat-checkbox (change)="toggleSelected(t)" [checked]="isSelected(t)" [disabled]="!canSelect(t)"
+              [attr.aria-label]="'Select task ' + t.task_id"></mat-checkbox>
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="drag">
+          <th mat-header-cell *matHeaderCellDef class="drag-cell"></th>
+          <td mat-cell *matCellDef="let t" class="drag-cell">
+            <mat-icon cdkDragHandle class="drag-handle" [class.drag-off]="!tasksDraggable()"
+              [matTooltip]="dragHint('task')">drag_indicator</mat-icon>
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="priority">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header matTooltip="Higher is scheduled first">Prio</th>
+          <td mat-cell *matCellDef="let t">{{ t.priority ?? 0 }}</td>
+        </ng-container>
+        <ng-container matColumnDef="object">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Object</th>
+          <td mat-cell *matCellDef="let t">
+            <a [routerLink]="['/tasks', t.task_id]">{{ t.object || 'Task ' + t.task_id }}</a>
+          </td>
+        </ng-container>
+        <ng-container matColumnDef="owner">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header="user_id">Owner</th>
+          <td mat-cell *matCellDef="let t">{{ ownerLabel(t) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="scope">
+          <th mat-header-cell *matHeaderCellDef>Telescope</th>
+          <td mat-cell *matCellDef="let t">{{ t.scope_name || scopeName(t.scope_id) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="state">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>State</th>
+          <td mat-cell *matCellDef="let t">{{ stateLabel(t.state) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="ra">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>RA</th>
+          <td mat-cell *matCellDef="let t" class="coord">{{ formatRA(t.ra) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="decl">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Dec</th>
+          <td mat-cell *matCellDef="let t" class="coord">{{ formatDec(t.decl) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="exposure">
+          <th mat-header-cell *matHeaderCellDef mat-sort-header>Exp</th>
+          <td mat-cell *matCellDef="let t">{{ t.exposure }}{{ t.filter ? ' s · ' + t.filter : ' s' }}</td>
+        </ng-container>
+        <ng-container matColumnDef="constraints">
+          <th mat-header-cell *matHeaderCellDef>Constraints</th>
+          <td mat-cell *matCellDef="let t" class="constraints">{{ constraints(t) }}</td>
+        </ng-container>
+        <ng-container matColumnDef="actions" stickyEnd>
+          <th mat-header-cell *matHeaderCellDef class="actions">Actions</th>
+          <td mat-cell *matCellDef="let t" class="actions">
+            @let editReason = editBlockReason(t);
+            <button mat-icon-button type="button" (click)="editTask(t)"
+              [matTooltip]="editReason ?? 'Edit task'" [disabled]="editReason !== null"
+              [attr.aria-label]="'Edit task ' + t.task_id">
+              <mat-icon>edit</mat-icon>
+            </button>
+            @let deleteReason = deleteBlockReason(t);
+            <button mat-icon-button type="button" color="warn" (click)="deleteTask(t)"
+              [matTooltip]="deleteReason ?? 'Delete task'" [disabled]="deleteReason !== null"
+              [attr.aria-label]="'Delete task ' + t.task_id">
+              <mat-icon>delete</mat-icon>
+            </button>
+          </td>
+        </ng-container>
+
+        <tr mat-header-row *matHeaderRowDef="taskColumns(); sticky: true"></tr>
+        <tr mat-row *matRowDef="let row; columns: taskColumns()" (dblclick)="editTask(row)"
+          cdkDrag [cdkDragData]="row" [cdkDragDisabled]="saving() || !tasksDraggable()"></tr>
+        <tr class="mat-row" *matNoDataRow>
+          <td class="mat-cell no-data" [attr.colspan]="taskColumns().length">No tasks match these filters.</td>
+        </tr>
+      </table>
+
+      <mat-paginator [length]="totalTasks()" [pageSize]="pageSize" [pageSizeOptions]="[25, 50, 100, 200]"
+        (page)="onTaskPage($event)"></mat-paginator>
+    </div>
+  </section>
+</div>

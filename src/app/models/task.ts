@@ -46,6 +46,8 @@ export interface Task {
     moon_distance?: number;
     other_cmd?: string | null;
     performed?: string;
+    /** Scheduling priority; higher is more important. Defaults to 0. */
+    priority?: number;
     sent?: boolean;
     skip_after?: string;
     skip_before?: string;
