@@ -4,6 +4,7 @@ import {
   constraintSummary,
   filterPlanningProjects,
   priorityChangesForMove,
+  projectPriorityBlockReason,
   projectProgressLabel,
   sortProjectsByPriority,
   taskDeleteBlockReason
@@ -63,6 +64,13 @@ describe('planning utils', () => {
     expect(taskDeleteBlockReason(task({}), null)).toBe('Login required');
     expect(taskDeleteBlockReason(task({ user_id: 8 }), 7)).toContain('own tasks');
     expect(taskDeleteBlockReason(task({ state: 6 }), 7)).toContain('Done');
+  });
+
+  it('explains when a project priority cannot be changed', () => {
+    expect(projectPriorityBlockReason(project({ project_id: 1, name: 'x', user_ids: [7] }), 7)).toBeNull();
+    expect(projectPriorityBlockReason(project({ project_id: 1, name: 'x', user_ids: [7] }), null)).toBe('Login required');
+    expect(projectPriorityBlockReason(project({ project_id: 1, name: 'x', user_ids: [8] }), 7)).toContain('belong');
+    expect(projectPriorityBlockReason(project({ project_id: 1, name: 'x' }), 7)).toContain('belong');
   });
 
   describe('priorityChangesForMove', () => {

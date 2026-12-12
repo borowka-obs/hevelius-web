@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 import { MatTableModule } from '@angular/material/table';
@@ -16,7 +17,6 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { CdkDragDrop, DragDropModule } from '@angular/cdk/drag-drop';
 import { Observable, Subscription, forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
-import { toSignal } from '@angular/core/rxjs-interop';
 
 import { TasksService } from '../../services/tasks.service';
 import { TaskService } from '../../services/task.service';
@@ -37,10 +37,14 @@ import {
   constraintSummary,
   filterPlanningProjects,
   priorityChangesForMove,
+  projectPriorityBlockReason,
   projectProgressLabel,
   sortProjectsByPriority,
   taskDeleteBlockReason
 } from '../../utils/planning';
+
+/** Max projects fetched in one planning call; warn when the API has more. */
+const PROJECTS_PAGE_SIZE = 500;
 
 /**
  * Observation Planning (OS-7, §3 of doc/observation-scheduler-plan.md in hevelius-backend):
@@ -87,6 +91,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
   private topBar = inject(TopBarService);
   private dialog = inject(MatDialog);
   private snackBar = inject(MatSnackBar);
+  private destroyRef = inject(DestroyRef);
 
   /** Own instance so this screen's paging/filters don't leak into the Tasks page. */
   readonly tasks = new TasksService();
@@ -103,7 +108,12 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
 
   readonly scopes = signal<{ scope_id: number; name: string }[]>([]);
   private readonly allProjects = signal<Project[]>([]);
-  /** Form value as a signal, so the client-side project filtering below recomputes as the user types. */
+  /**
+   * Object/project name applied on reload (Apply / Enter / telescope), so both
+   * sections update together. Completion/active stay live client-side.
+   */
+  private readonly appliedObject = signal('');
+  /** Form value as a signal, so client-side project filters recompute as they change. */
   private readonly filterValue = toSignal(
     this.filterForm.valueChanges.pipe(map(() => this.filterForm.getRawValue())),
     { initialValue: this.filterForm.getRawValue() }
@@ -119,7 +129,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
       completion: f.projectCompletion ?? 'all',
       activeOnly: !!f.activeProjectsOnly,
       userId: f.mineOnly ? this.currentUserId() : null,
-      name: f.object ?? ''
+      name: this.appliedObject()
     }));
   });
 
@@ -128,7 +138,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
 
   /** Tasks on the current page, mirrored from the data source for drag-and-drop. */
   private taskRows: Task[] = [];
-  /** Selected tasks for bulk priority edits, by id (kept across pages). */
+  /** Selected tasks for bulk priority edits, by id (kept across pages until filters reload). */
   readonly selected = signal<Map<number, Task>>(new Map());
   readonly selectedCount = computed(() => this.selected().size);
   /** Value for "Set priority to". */
@@ -137,21 +147,26 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
 
   readonly totalTasks = signal(0);
   readonly projectsLoading = signal(true);
+  readonly tasksLoading = toSignal(this.tasks.getLoading(), { initialValue: false });
   pageSize = 50;
+  /** Bound to mat-paginator so filter/sort reloads reset the UI to page 1. */
+  readonly taskPageIndex = signal(0);
   sort: { sort_by: string; sort_order: 'asc' | 'desc' } = { sort_by: 'priority', sort_order: 'desc' };
 
   private readonly MOBILE_BREAKPOINT = 640;
   readonly isMobile = signal(typeof window !== 'undefined' && window.innerWidth <= this.MOBILE_BREAKPOINT);
 
+  /** Keep drag + priority on narrow screens so reorder still works. */
   readonly projectColumns = computed(() => this.isMobile()
-    ? ['name', 'progress']
+    ? ['drag', 'priority', 'name', 'progress']
     : ['drag', 'priority', 'name', 'scope', 'ra', 'decl', 'progress', 'constraints', 'dates']);
 
   readonly taskColumns = computed(() => this.isMobile()
-    ? ['select', 'object', 'state', 'actions']
+    ? ['select', 'drag', 'priority', 'object', 'state', 'actions']
     : ['select', 'drag', 'priority', 'object', 'owner', 'scope', 'state', 'ra', 'decl', 'exposure', 'constraints', 'actions']);
 
   private subs: Subscription[] = [];
+  private projectsLoadSub?: Subscription;
 
   @HostListener('window:resize')
   onResize(): void {
@@ -181,7 +196,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     forkJoin({
       telescopes: this.telescopeService.getTelescopes().pipe(catchError(() => of([]))),
       prefs: this.userService.getPreferences().pipe(catchError(() => of(null)))
-    }).subscribe(({ telescopes, prefs }) => {
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(({ telescopes, prefs }) => {
       this.scopes.set(telescopes.filter(t => t.active).map(t => ({ scope_id: t.scope_id, name: t.name })));
       const def = prefs?.default_scope ?? null;
       if (def != null) {
@@ -192,6 +207,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.projectsLoadSub?.unsubscribe();
     this.subs.forEach(s => s.unsubscribe());
     this.topBar.resetState();
   }
@@ -202,6 +218,9 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
 
   /** Re-query both sections with the current filters (Apply, telescope change, after edits). */
   reload(): void {
+    this.appliedObject.set((this.filterForm.getRawValue().object ?? '').trim());
+    this.clearSelection();
+    this.taskPageIndex.set(0);
     this.loadProjects();
     this.loadTasks(1);
   }
@@ -226,16 +245,25 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
   private loadProjects(): void {
     const scopeId = this.filterForm.value.scope_id;
     this.projectsLoading.set(true);
-    this.projectsService.getProjects({
-      per_page: 500,
+    this.projectsLoadSub?.unsubscribe();
+    this.projectsLoadSub = this.projectsService.getProjects({
+      per_page: PROJECTS_PAGE_SIZE,
       sort_by: 'priority',
       sort_order: 'desc',
       ...(scopeId != null ? { scope_id: scopeId } : {})
     }).subscribe({
       next: res => {
         this.projectOverrides.set(new Map());
-        this.allProjects.set(res.projects ?? []);
+        const list = res.projects ?? [];
+        this.allProjects.set(list);
         this.projectsLoading.set(false);
+        if (res.total > list.length || (res.pages ?? 1) > 1) {
+          this.snackBar.open(
+            `Showing ${list.length} of ${res.total} projects. Narrow the telescope filter to see the rest.`,
+            'Close',
+            { duration: 6000 }
+          );
+        }
       },
       error: () => {
         this.allProjects.set([]);
@@ -266,7 +294,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     if (f.taskState != null) {
       params.state = f.taskState;
     }
-    const obj = (f.object ?? '').trim();
+    const obj = this.appliedObject();
     if (obj) {
       params.object = obj;
     }
@@ -274,11 +302,13 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
   }
 
   private loadTasks(page: number): void {
+    this.taskPageIndex.set(Math.max(0, page - 1));
     this.tasks.loadTasks(this.taskParams(page), { replace: true });
   }
 
   onTaskPage(event: PageEvent): void {
     this.pageSize = event.pageSize;
+    this.taskPageIndex.set(event.pageIndex);
     this.tasks.loadTasks({ page: event.pageIndex + 1, per_page: event.pageSize });
   }
 
@@ -286,6 +316,7 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     this.sort = sort.direction
       ? { sort_by: sort.active, sort_order: sort.direction }
       : { sort_by: 'priority', sort_order: 'desc' };
+    this.taskPageIndex.set(0);
     this.tasks.loadTasks({ page: 1, sort_by: this.sort.sort_by, sort_order: this.sort.sort_order });
   }
 
@@ -331,6 +362,10 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     return t.user_login?.trim() || String(t.user_id);
   }
 
+  /**
+   * Edit is limited to template/new/active (0/1/2). Delete allows any non-done
+   * state — the API refuses only done tasks that keep an image.
+   */
   editBlockReason(t: Task): string | null {
     const uid = this.currentUserId();
     if (uid == null) {
@@ -349,15 +384,21 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     return taskDeleteBlockReason(t, this.currentUserId());
   }
 
+  canEditProject(p: Project): boolean {
+    return projectPriorityBlockReason(p, this.currentUserId()) === null;
+  }
+
   // --- actions ---------------------------------------------------------------
 
   addTask(): void {
-    this.dialog.open(TaskViewComponent, { width: '800px', disableClose: true, data: { mode: 'add' } })
-      .afterClosed().subscribe(changed => {
-        if (changed) {
-          this.tasks.loadTasks();
-        }
-      });
+    this.subs.push(
+      this.dialog.open(TaskViewComponent, { width: '800px', disableClose: true, data: { mode: 'add' } })
+        .afterClosed().subscribe(changed => {
+          if (changed) {
+            this.tasks.loadTasks();
+          }
+        })
+    );
   }
 
   editTask(t: Task): void {
@@ -366,12 +407,14 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
       this.snackBar.open(reason, 'Close', { duration: 3000 });
       return;
     }
-    this.dialog.open(TaskViewComponent, { width: '800px', disableClose: true, data: { mode: 'edit', task: t } })
-      .afterClosed().subscribe(changed => {
-        if (changed) {
-          this.tasks.loadTasks();
-        }
-      });
+    this.subs.push(
+      this.dialog.open(TaskViewComponent, { width: '800px', disableClose: true, data: { mode: 'edit', task: t } })
+        .afterClosed().subscribe(changed => {
+          if (changed) {
+            this.tasks.loadTasks();
+          }
+        })
+    );
   }
 
   deleteTask(t: Task): void {
@@ -386,22 +429,36 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
         + 'along with its project links. This cannot be undone.',
       confirmLabel: 'Delete'
     };
-    this.dialog.open(ConfirmDialogComponent, { width: '420px', data }).afterClosed().subscribe(ok => {
-      if (!ok) {
-        return;
-      }
-      this.taskService.deleteTask(t.task_id).subscribe({
-        next: res => {
-          if (res.status) {
-            this.snackBar.open(`Task ${t.task_id} deleted`, 'Close', { duration: 3000 });
-            this.tasks.loadTasks();
-          } else {
-            this.snackBar.open(res.msg || 'Could not delete task', 'Close', { duration: 5000 });
-          }
-        },
-        error: () => this.snackBar.open('Could not delete task', 'Close', { duration: 5000 })
-      });
-    });
+    this.subs.push(
+      this.dialog.open(ConfirmDialogComponent, { width: '420px', data }).afterClosed().subscribe(ok => {
+        if (!ok) {
+          return;
+        }
+        this.subs.push(
+          this.taskService.deleteTask(t.task_id).subscribe({
+            next: res => {
+              if (res.status) {
+                this.removeFromSelection(t.task_id);
+                this.snackBar.open(`Task ${t.task_id} deleted`, 'Close', { duration: 3000 });
+                this.tasks.loadTasks();
+              } else {
+                this.snackBar.open(res.msg || 'Could not delete task', 'Close', { duration: 5000 });
+              }
+            },
+            error: () => this.snackBar.open('Could not delete task', 'Close', { duration: 5000 })
+          })
+        );
+      })
+    );
+  }
+
+  private removeFromSelection(taskId: number): void {
+    if (!this.selected().has(taskId)) {
+      return;
+    }
+    const next = new Map(this.selected());
+    next.delete(taskId);
+    this.selected.set(next);
   }
 
   // --- priority: drag and drop ----------------------------------------------
@@ -411,9 +468,15 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     return this.sort.sort_by === 'priority' && this.sort.sort_order === 'desc';
   }
 
-  dragHint(kind: 'task' | 'project'): string {
+  dragHint(kind: 'task' | 'project', item?: Project): string {
     if (kind === 'task' && !this.tasksDraggable()) {
       return 'Sort by priority (highest first) to reorder by dragging';
+    }
+    if (kind === 'project' && item) {
+      const reason = projectPriorityBlockReason(item, this.currentUserId());
+      if (reason) {
+        return reason;
+      }
     }
     return 'Drag to change priority';
   }
@@ -422,6 +485,17 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
     const shown = this.projects();
     const changes = priorityChangesForMove(shown, event.previousIndex, event.currentIndex, p => p.priority);
     if (!changes.length) {
+      return;
+    }
+    const uid = this.currentUserId();
+    const foreign = changes.filter(c => projectPriorityBlockReason(c.item, uid) !== null);
+    if (foreign.length) {
+      this.snackBar.open(
+        `That move would change the priority of ${foreign.length} project(s) you don't belong to. `
+        + 'Use "Mine only" to reorder just your projects.',
+        'Close',
+        { duration: 6000 }
+      );
       return;
     }
     const overrides = new Map(this.projectOverrides());
@@ -547,31 +621,35 @@ export class ObservationPlanningComponent implements OnInit, OnDestroy {
   /** Run updates together, report the outcome, then reload either way. */
   private save(calls: Observable<{ status?: boolean; msg?: string } | unknown>[], okMsg: string, reload: () => void): void {
     this.saving.set(true);
-    forkJoin(calls.map(c => c.pipe(catchError(err => of({ status: false, msg: err?.message as string | undefined })))))
-      .subscribe(results => {
-        this.saving.set(false);
-        const failed = results.filter(r => (r as { status?: boolean } | null)?.status === false);
-        if (failed.length) {
-          const msg = (failed[0] as { msg?: string }).msg;
-          this.snackBar.open(`${failed.length} of ${results.length} updates failed${msg ? ': ' + msg : ''}`, 'Close', { duration: 6000 });
-        } else {
-          this.snackBar.open(okMsg, 'Close', { duration: 2500 });
-        }
-        reload();
-      });
+    this.subs.push(
+      forkJoin(calls.map(c => c.pipe(catchError(err => of({ status: false, msg: err?.message as string | undefined })))))
+        .subscribe(results => {
+          this.saving.set(false);
+          const failed = results.filter(r => (r as { status?: boolean } | null)?.status === false);
+          if (failed.length) {
+            const msg = (failed[0] as { msg?: string }).msg;
+            this.snackBar.open(`${failed.length} of ${results.length} updates failed${msg ? ': ' + msg : ''}`, 'Close', { duration: 6000 });
+          } else {
+            this.snackBar.open(okMsg, 'Close', { duration: 2500 });
+          }
+          reload();
+        })
+    );
   }
 
   addProject(): void {
-    this.dialog.open(ProjectFormDialogComponent, {
-      width: '480px',
-      data: {
-        scopes: this.scopes(),
-        existingProjects: this.allProjects().map(p => ({ project_id: p.project_id, name: p.name }))
-      }
-    }).afterClosed().subscribe(created => {
-      if (created) {
-        this.loadProjects();
-      }
-    });
+    this.subs.push(
+      this.dialog.open(ProjectFormDialogComponent, {
+        width: '480px',
+        data: {
+          scopes: this.scopes(),
+          existingProjects: this.allProjects().map(p => ({ project_id: p.project_id, name: p.name }))
+        }
+      }).afterClosed().subscribe(created => {
+        if (created) {
+          this.loadProjects();
+        }
+      })
+    );
   }
 }
