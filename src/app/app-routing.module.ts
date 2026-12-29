@@ -32,6 +32,11 @@ export const routes: Routes = [
     canActivate: [AuthGuard],
     children: [
       { path: 'tasks', component: TasksComponent },
+      {
+        path: 'tasks/stats',
+        loadComponent: () => import('./components/task-statistics/task-statistics.component')
+          .then(m => m.TaskStatisticsComponent)
+      },
       { path: 'tasks/:id', component: TaskDetailComponent },
       { path: 'planning', component: ObservationPlanningComponent },
       { path: 'night-plan', component: NightPlanComponent },

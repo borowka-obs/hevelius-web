@@ -28,6 +28,13 @@ describe('app routes', () => {
     expect(paths).toContain('projects/:id');
   });
 
+  it('routes task statistics before the parameterized task detail page', () => {
+    const children = routes.find(r => r.path === '')?.children ?? [];
+    const stats = children.findIndex(c => c.path === 'tasks/stats');
+    expect(stats).toBeGreaterThanOrEqual(0);
+    expect(stats).toBeLessThan(children.findIndex(c => c.path === 'tasks/:id'));
+  });
+
   it('keeps the tasks list route ahead of the task detail route', () => {
     // 'tasks' must match before 'tasks/:id', or /tasks would resolve to a
     // detail page for a task with no id.
