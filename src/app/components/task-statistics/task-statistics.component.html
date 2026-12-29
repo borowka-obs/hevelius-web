@@ -1,0 +1,103 @@
+<main>
+  <header>
+    <h1>Observatory overview</h1>
+    <button mat-stroked-button type="button" [disabled]="loading()" (click)="load()">
+      {{ failed() ? 'Retry' : 'Refresh' }}
+    </button>
+  </header>
+
+  @if (loading()) {
+    <p role="status">Loading task statistics…</p>
+  }
+  @if (failed()) {
+    <p role="alert">
+      Could not load task statistics.
+      @if (stats()) { Showing the last successful result. }
+    </p>
+  }
+
+  @if (stats(); as data) {
+    <section class="summary" aria-label="All observation tasks">
+      <dl>
+        <div>
+          <dt>Total tasks</dt>
+          <dd>{{ data.overall.total | number }}</dd>
+        </div>
+        @for (stage of stages; track stage.key) {
+          <div>
+            <dt><i [class]="stage.key"></i>{{ stage.label }}</dt>
+            <dd>
+              {{ data.overall[stage.key] | number }}
+              @if (data.overall.total) {
+                <small>{{ data.overall[stage.key] / data.overall.total | percent:'1.0-1' }}</small>
+              }
+            </dd>
+          </div>
+        }
+      </dl>
+      <div class="bar" aria-hidden="true">
+        @for (stage of stages; track stage.key) {
+          <span [class]="stage.key" [style.flex-grow]="data.overall[stage.key]"></span>
+        }
+      </div>
+      <p>Includes all observers. Templates and deleted tasks are excluded.</p>
+    </section>
+
+    <div class="controls">
+      <mat-button-toggle-group aria-label="Group tasks by" [value]="group()" (change)="selectGroup($event.value)">
+        <mat-button-toggle value="telescopes">Telescopes</mat-button-toggle>
+        <mat-button-toggle value="projects">Projects</mat-button-toggle>
+      </mat-button-toggle-group>
+      <mat-form-field appearance="outline" subscriptSizing="dynamic">
+        <mat-label>Search {{ group() }}</mat-label>
+        <input matInput #search type="search" placeholder="Name or #ID"
+          [value]="query()" (input)="filter(search.value)">
+      </mat-form-field>
+    </div>
+
+    @if (group() === 'projects') {
+      <p>Shared tasks count in each linked project. Tasks without a project appear only in the overall and telescope totals.</p>
+    }
+    @if (rows().length) {
+      <table [attr.aria-label]="'Tasks by ' + group()">
+        <thead>
+          <tr>
+            <th scope="col">{{ group() === 'telescopes' ? 'Telescope' : 'Project' }}</th>
+            <th scope="col">Total</th>
+            @for (stage of stages; track stage.key) {
+              <th scope="col"><i [class]="stage.key"></i>{{ stage.label }}</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of page(); track row.id) {
+            <tr>
+              <th scope="row">
+                <a [routerLink]="[group() === 'telescopes' ? '/scopes' : '/projects', row.id]">{{ row.name }}</a>
+                <small>#{{ row.id }}</small>
+                <div class="bar" aria-hidden="true">
+                  @for (stage of stages; track stage.key) {
+                    <span [class]="stage.key" [style.flex-grow]="row.counts[stage.key]"></span>
+                  }
+                </div>
+              </th>
+              <td class="total"><span aria-hidden="true">Total</span>{{ row.counts.total | number }}</td>
+              @for (stage of stages; track stage.key) {
+                <td><span aria-hidden="true"><i [class]="stage.key"></i>{{ stage.label }}</span>{{ row.counts[stage.key] | number }}</td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+      @if (rows().length > 10) {
+        <mat-paginator [length]="rows().length" [pageIndex]="pageIndex()" [pageSize]="pageSize()"
+          [pageSizeOptions]="[10, 25, 50]" (page)="paginate($event)" [attr.aria-label]="'Browse ' + group()" />
+      }
+    } @else {
+      <p role="status">
+        @if (query().trim()) { No matching {{ group() }}. }
+        @else { No {{ group() }} available. }
+      </p>
+    }
+  }
+</main>
